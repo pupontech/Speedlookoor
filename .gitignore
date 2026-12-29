@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# Local SQLite caches & temp indexes
+*.db
+*.db-wal
+*.db-shm
+*-index.json
+
+# OS / Editor / Agent scratch
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.commandcode/
