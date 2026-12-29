@@ -20,7 +20,7 @@ Measured on Windows 11 with 64-bit Classic Outlook against a 16.35 GB OST (14,81
 | Incremental delta sync (Inbox + Sent) | n/a | n/a | 896 ms | n/a |
 | Delta sync + full `EntryID` reconcile | n/a | n/a | 1,595 ms | n/a |
 
-Token counts measured earlier against the Microsoft 365 connector on the same 95-email slice (Haiku): 8,607 vs 90,322 tokens for a list with previews, and 900 vs 22,444 tokens to open three emails with quoted history cut. See [docs/HANDOFF-REVIEW.md](docs/HANDOFF-REVIEW.md) for the full audit and comparison against existing Outlook MCP servers and CLIs.
+Token usage vs the Microsoft 365 MCP connector on the same 95-email slice (Haiku): 8,607 vs 90,322 tokens for a list with previews (90.5% less), and 900 vs 22,444 tokens to open three emails with quoted history cut (96% less). Because Speedlookoor runs as a CLI with a lazy-loaded skill instead of an MCP server, idle sessions pay roughly 60 tokens for the skill description rather than 2,000 to 8,000+ tokens of MCP tool schemas on every turn. See [docs/HANDOFF-REVIEW.md](docs/HANDOFF-REVIEW.md) for the full audit and comparison against existing Outlook MCP servers and CLIs.
 
 When Classic Outlook is closed, direct COM calls pay a 2.7 to 4.9 s cold boot on every invocation to start `OUTLOOK.EXE` against a 16 GB OST. Cached `speedlookoor` queries read SQLite directly in roughly 150 ms without launching Outlook, while a 5-minute background sync keeps the cache current off the interactive path. Local joins across Inbox and Sent also enable `thread` (186 ms) and `unanswered` (410 ms) without extra COM round-trips.
 
@@ -41,6 +41,10 @@ speedlookoor sync --all-mailboxes
 # Register a hidden 5-minute background sync (runs only while Outlook is open,
 # never launches Outlook, reconciles moves and deletes every 30 minutes)
 speedlookoor install-sync --all-mailboxes --interval 5
+
+# Verify the cache and task are working
+speedlookoor status
+speedlookoor list --max 3 --cached
 ```
 
 ## Usage
