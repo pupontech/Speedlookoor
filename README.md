@@ -22,6 +22,8 @@ Measured on Windows 11 with 64-bit Classic Outlook against a 16.35 GB OST (14,81
 
 Token counts measured earlier against the Microsoft 365 connector on the same 95-email slice (Haiku): 8,607 vs 90,322 tokens for a list with previews, and 900 vs 22,444 tokens to open three emails with quoted history cut. See [docs/HANDOFF-REVIEW.md](docs/HANDOFF-REVIEW.md) for the full audit and comparison against existing Outlook MCP servers and CLIs.
 
+When Classic Outlook is closed, direct COM calls pay a 2.7 to 4.9 s cold boot on every invocation to start `OUTLOOK.EXE` against a 16 GB OST. Cached `speedlookoor` queries read SQLite directly in roughly 150 ms without launching Outlook, while a 5-minute background sync keeps the cache current off the interactive path. Local joins across Inbox and Sent also enable `thread` (186 ms) and `unanswered` (410 ms) without extra COM round-trips.
+
 ## Install and setup
 
 Speedlookoor requires Windows 10 or 11, Classic Outlook (`OUTLOOK.EXE`, not New Outlook `olk.exe`), and Python 3.10+ with `pywin32`.
