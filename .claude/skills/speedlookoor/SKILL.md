@@ -12,6 +12,23 @@ description: >
 Read-only local Outlook reader backed by SQLite FTS5 and unfiltered `GetTable()` sync. Compact
 pipe-delimited output cuts context tokens 10x to 25x compared to Microsoft 365 connectors.
 
+## Verify after install
+
+After installing `speedlookoor` (or when asked to check if it is working), run these three read-only checks and report the counts, freshness, and task state:
+
+```powershell
+speedlookoor status
+speedlookoor list --max 3 --cached
+Get-ScheduledTask -TaskName SpeedlookoorSync -ErrorAction SilentlyContinue | Select-Object TaskName, State
+```
+
+What good looks like:
+- `speedlookoor status` prints the cache DB path, non-zero `messages`, and recent `synced` / `reconciled` times for each mailbox.
+- `speedlookoor list --max 3 --cached` prints a header line with `newest cached item` and compact pipe-delimited rows in under a second.
+- `SpeedlookoorSync` shows `Ready` (optional if running manual syncs).
+
+If `speedlookoor` is not found on `PATH`, run `pip install -e <repo-path>`. If `messages=0`, run `speedlookoor sync --all-mailboxes --reconcile` (and `speedlookoor install-sync --all-mailboxes --interval 5` for background sync). If `newest cached item` is old, open Classic Outlook so the `.ost` catches up, then run `speedlookoor sync --all-mailboxes`.
+
 ## Commands (`speedlookoor` or `python -m speedlookoor`)
 
 ```powershell
