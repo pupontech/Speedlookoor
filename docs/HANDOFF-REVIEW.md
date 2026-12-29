@@ -4,7 +4,7 @@ Notes from auditing the original `outlook-local-read` handoff script, comparing 
 
 ## Existing Outlook search tools compared
 
-We evaluated existing MCP servers, CLIs, direct OST parsers, and Windows Search against four constraints: Windows Classic Outlook local cache, read-only operation, low context token footprint, and complete date-range sweeps.
+I checked existing MCP servers, CLIs, direct OST parsers, and Windows Search against four needs: Classic Outlook local cache on Windows, read-only access, low token usage, and complete date-range sweeps.
 
 | Option | Architecture | Speed | Token footprint | Read-only | Notes |
 |---|---|---|---|---|---|

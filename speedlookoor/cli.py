@@ -789,7 +789,7 @@ def cmd_status(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="speedlookoor",
-        description="Read-only, ultra-fast, low-token local Classic Outlook reader & FTS5 search.",
+        description="Read-only, low-token local Classic Outlook reader and SQLite FTS5 search.",
     )
     p.add_argument("--db", help="Override SQLite cache path (default: %%LOCALAPPDATA%%\\Speedlookoor\\cache.db)")
     p.add_argument("--index", help="Override row-index JSON path (default: %%LOCALAPPDATA%%\\Speedlookoor\\last-index.json)")

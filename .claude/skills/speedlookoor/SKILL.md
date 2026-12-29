@@ -9,8 +9,8 @@ description: >
 
 # speedlookoor
 
-Read-only local Outlook reader backed by SQLite FTS5 and unfiltered `GetTable()` sync. Compact
-pipe-delimited output cuts context tokens 10x to 25x compared to Microsoft 365 connectors.
+Read-only local Outlook reader backed by a local SQLite FTS5 cache. It prints compact
+pipe-separated lines so email sweeps use 10x to 25x fewer tokens than Microsoft 365 connectors.
 
 ## Verify after install
 

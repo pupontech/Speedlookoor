@@ -1,4 +1,4 @@
-﻿# outlook_read.ps1 - READ-ONLY, high-speed compact reader for the local classic Outlook cache (Windows PS 5.1).
+﻿# outlook_read.ps1 - Read-only compact reader for the local Classic Outlook cache (Windows PS 5.1).
 # Never sends, saves, moves, deletes or marks anything. Do not add code that does.
 #
 # Drop-in replacement for the outlook-local-read handoff script, accelerated with:

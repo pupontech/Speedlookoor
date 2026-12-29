@@ -1,8 +1,118 @@
 # Speedlookoor
 
-Read-only local reader and SQLite FTS5 search CLI for Classic Outlook on Windows, built for AI agents that need low-token email sweeps without cloud connectors.
+Speedlookoor is a read-only command-line tool for reading and searching Classic Outlook email on Windows. It was built for AI assistants (and humans) who want to sweep an inbox, search old messages, or check who is waiting on a reply without burning tens of thousands of tokens or waiting several seconds per query.
 
-Instead of pulling full JSON payloads through Microsoft Graph or walking Outlook COM item loops on every query, Speedlookoor mirrors folder headers, `ConversationID`, and 255-character body previews into a local SQLite FTS5 index via unfiltered `GetTable()` calls. Compact pipe-delimited output and quoted-reply stripping keep context size 10x to 25x smaller than Microsoft 365 connectors while serving cached lists and searches in milliseconds.
+## Why this exists
+
+The two usual ways to let an AI assistant read Outlook email both get in the way.
+
+Cloud connectors like the Microsoft 365 MCP server send back large JSON payloads for every message. Listing 95 emails with previews cost 90,322 tokens in our test. Because an MCP server loads its tool schemas into every chat, idle sessions also burn 2,000 to 8,000+ tokens on every turn even when you aren't asking about email.
+
+Direct Outlook COM scripts avoid the cloud, but they talk to `OUTLOOK.EXE` on every command. Walking a large mailbox takes 5+ seconds when Outlook is open, and 3 to 5 seconds just to boot a hidden Outlook process when it is closed.
+
+Speedlookoor skips both bottlenecks. It copies your Classic Outlook folder headers into a local SQLite database on your PC and runs searches and listings against that local copy. Output is one short, pipe-separated line per email, quoted reply chains are cut when you open a message, and the lazy-loaded skill costs roughly 60 tokens when idle.
+
+It is strictly read-only. There is no code in the repo to send mail, save drafts, move or delete messages, mark items read, or extract attachments.
+
+## How it works
+
+First, you run `speedlookoor sync` once. It reads your Inbox and Sent folders from Classic Outlook via bulk `GetTable()` calls and saves only metadata to `%LOCALAPPDATA%\Speedlookoor\cache.db`: sender, recipients, subject, timestamp, thread ID (`ConversationID`), and a 255-character plain-text preview. Full email bodies stay out of the database by default.
+
+After that, an optional Windows Scheduled Task checks every 5 minutes in the background. When Outlook is open, it pulls only new or changed items (about 0.9 seconds) and checks for moved or deleted messages every 30 minutes. When Outlook is closed, the task exits right away and never launches Outlook.
+
+Commands like `list`, `search`, `unanswered`, and `thread` read straight from SQLite in roughly 150 ms, whether Outlook is open or not. Each run numbers its rows (`1`, `2`, `3`, ...) and saves the mapping in `last-index.json`, so you can follow up with `speedlookoor thread 3` or `speedlookoor open 1,3,7` instead of copying long Outlook IDs.
+
+When you run `open`, Speedlookoor fetches the full body of only the rows you picked. It cuts quoted reply history (English and Hebrew), strips hidden Unicode control characters, and wraps the body in `<<<UNTRUSTED_EMAIL_DATA>>>` markers so an AI assistant treats email text as data rather than instructions.
+
+## Requirements
+
+- Windows 10 or 11
+- Classic Outlook (`OUTLOOK.EXE`). New Outlook (`olk.exe`) and WSL2 are not supported.
+- Python 3.10+ with `pywin32` (installed automatically by `pip`). If you can't install Python, use the standalone PowerShell 5.1 script described below.
+
+## Install and first-time setup
+
+Run these commands from the repository folder:
+
+```powershell
+# Install the `speedlookoor` command globally (editable mode)
+pip install -e .
+
+# Optional: set a default mailbox so you don't have to pass -m every time
+$env:SPEEDLOOKOOR_MAILBOX = "you@example.com"
+
+# Do the one-time full sync of Inbox and Sent across all Outlook mailboxes
+speedlookoor sync --all-mailboxes
+
+# Register the hidden 5-minute background sync (only runs while Outlook is open)
+speedlookoor install-sync --all-mailboxes --interval 5
+
+# Quick sanity check
+speedlookoor status
+speedlookoor list --max 3 --cached
+```
+
+`speedlookoor status` should show a non-zero message count and recent sync times. `speedlookoor list --max 3 --cached` should print three compact lines in under a second.
+
+## Everyday commands
+
+The best workflow for low token usage is two-step: list headers without previews first, then run `thread` or `open` only on the rows you care about.
+
+### Sweep recent email
+
+Dates use your local time, and `--before` is exclusive. If Outlook is open and the cache is older than 60 seconds, `list` pulls a quick delta first. Add `--cached` to skip Outlook completely, or `--live` to force a fresh sync.
+
+```powershell
+speedlookoor list --after 2026-12-27 --before 2026-12-28
+speedlookoor list --after 2026-12-27 --before 2026-12-28 --preview 100
+speedlookoor list -f Sent --after 2026-12-27 --before 2026-12-28
+```
+
+You can filter lines with `--match "<regex>"` (keep only matching sender or subject) and `--skip "<regex>"` (drop matches).
+
+### Find unanswered threads
+
+Lists recent Inbox conversations where you haven't sent a later reply in Sent:
+
+```powershell
+speedlookoor unanswered --days 7 --skip "noreply|newsletter"
+```
+
+### Search across all synced mail
+
+Uses SQLite FTS5 across subjects, senders, and 255-character previews. Add `--deep` to also query Windows Search (`SystemIndex`) for hits inside older full bodies or attachments.
+
+```powershell
+speedlookoor search "invoice" --max 30
+speedlookoor search "invoice" --deep --max 30
+```
+
+### Follow a conversation or open messages
+
+Row numbers come from the last `list`, `search`, or `unanswered` output:
+
+```powershell
+# Show every Inbox and Sent message in the same thread as row 3
+speedlookoor thread 3
+speedlookoor thread 3 --open-bodies
+
+# Read the full bodies of rows 1, 3, and 7 (quoted replies cut)
+speedlookoor open 1,3,7
+
+# Keep quoted reply history (useful for bottom-posted replies)
+speedlookoor open 1 --full-thread
+```
+
+### Inspect mailboxes and maintain the cache
+
+```powershell
+speedlookoor mailboxes           # list mailboxes in the Outlook profile
+speedlookoor folders             # list folders and item counts
+speedlookoor status              # check DB size, message counts, and sync age
+speedlookoor sync --reconcile    # prune moved or deleted emails right now
+speedlookoor purge --vacuum      # clear any cached bodies and compact the DB
+speedlookoor uninstall-sync      # remove the Windows Scheduled Task
+```
 
 ## Benchmarks
 
@@ -20,67 +130,18 @@ Measured on Windows 11 with 64-bit Classic Outlook against a 16.35 GB OST (14,81
 | Incremental delta sync (Inbox + Sent) | n/a | n/a | 896 ms | n/a |
 | Delta sync + full `EntryID` reconcile | n/a | n/a | 1,595 ms | n/a |
 
-Token usage vs the Microsoft 365 MCP connector on the same 95-email slice (Haiku): 8,607 vs 90,322 tokens for a list with previews (90.5% less), and 900 vs 22,444 tokens to open three emails with quoted history cut (96% less). Because Speedlookoor runs as a CLI with a lazy-loaded skill instead of an MCP server, idle sessions pay roughly 60 tokens for the skill description rather than 2,000 to 8,000+ tokens of MCP tool schemas on every turn. See [docs/HANDOFF-REVIEW.md](docs/HANDOFF-REVIEW.md) for the full audit and comparison against existing Outlook MCP servers and CLIs.
+**Token comparison (Haiku, same 95-email slice):**
+- List with previews: **8,607 tokens** with Speedlookoor vs **90,322 tokens** with the Microsoft 365 MCP connector (90.5% fewer).
+- Open 3 emails with quoted history cut: **900 tokens** vs **22,444 tokens** (96% fewer).
+- Idle overhead per turn: roughly **60 tokens** for the lazy-loaded skill description vs **2,000 to 8,000+ tokens** for MCP tool schemas.
 
-When Classic Outlook is closed, direct COM calls pay a 2.7 to 4.9 s cold boot on every invocation to start `OUTLOOK.EXE` against a 16 GB OST. Cached `speedlookoor` queries read SQLite directly in roughly 150 ms without launching Outlook, while a 5-minute background sync keeps the cache current off the interactive path. Local joins across Inbox and Sent also enable `thread` (186 ms) and `unanswered` (410 ms) without extra COM round-trips.
+When Classic Outlook is closed, direct COM calls pay a 2.7 to 4.9 s cold boot on every run to start `OUTLOOK.EXE` against a 16 GB OST. Cached `speedlookoor` queries skip Outlook and finish in about 150 ms.
 
-## Install and setup
+For the full audit of the original script and comparison against other Outlook MCP servers and CLIs, see [docs/HANDOFF-REVIEW.md](docs/HANDOFF-REVIEW.md).
 
-Speedlookoor requires Windows 10 or 11, Classic Outlook (`OUTLOOK.EXE`, not New Outlook `olk.exe`), and Python 3.10+ with `pywin32`.
+## PowerShell 5.1 fallback (no Python needed)
 
-```powershell
-# Install globally in editable mode so `speedlookoor` works from any folder
-pip install -e .
-
-# Optional default mailbox so you do not have to repeat -m
-$env:SPEEDLOOKOOR_MAILBOX = "you@example.com"
-
-# One-time full sync of Inbox and Sent
-speedlookoor sync --all-mailboxes
-
-# Register a hidden 5-minute background sync (runs only while Outlook is open,
-# never launches Outlook, reconciles moves and deletes every 30 minutes)
-speedlookoor install-sync --all-mailboxes --interval 5
-
-# Verify the cache and task are working
-speedlookoor status
-speedlookoor list --max 3 --cached
-```
-
-## Usage
-
-List headers first without previews, then inspect threads or open only the rows that matter.
-
-```powershell
-# Date sweep (local time; --before is exclusive; auto-syncs delta if Outlook is open)
-speedlookoor list --after 2026-12-27 --before 2026-12-28
-speedlookoor list --after 2026-12-27 --before 2026-12-28 --preview 100
-
-# Inbox threads from the last 7 days with no later Sent reply
-speedlookoor unanswered --days 7 --skip "noreply|newsletter"
-
-# Full-text FTS5 search across all synced mailboxes and folders
-speedlookoor search "invoice" --max 30
-speedlookoor search "invoice" --deep --max 30   # adds Windows Search SystemIndex results
-
-# Full Inbox + Sent conversation for row 3 from the last list, search, or unanswered run
-speedlookoor thread 3
-speedlookoor thread 3 --open-bodies
-
-# Open numbered rows (English and Hebrew quoted reply history cut)
-speedlookoor open 1,3,7
-speedlookoor open 1 --full-thread
-
-# Cache status and maintenance
-speedlookoor status
-speedlookoor sync --reconcile                   # prune moved or deleted items now
-speedlookoor purge --vacuum                     # clear cached bodies and compact DB
-speedlookoor uninstall-sync                     # remove the Scheduled Task
-```
-
-## Zero-dependency PowerShell 5.1 fallback
-
-If you need a single script with no Python installed, [scripts/outlook_read.ps1](scripts/outlook_read.ps1) accepts the same flags as the original handoff (`-Mailbox`, `-Folder`, `-After`, `-Before`, `-Match`, `-Skip`, `-Preview`, `-Max`, `-Open`, `-BodyChars`). It replaces the slow `Items.Sort` + `Restrict` loop with unfiltered `GetTable()` and bulk `PR_BODY_W` previews, and adds `-Search` (Windows Search `SystemIndex`) and `-FullThread`.
+If you want a single script with zero dependencies, [scripts/outlook_read.ps1](scripts/outlook_read.ps1) works on stock Windows PowerShell 5.1. It accepts `-Mailbox`, `-Folder`, `-After`, `-Before`, `-Match`, `-Skip`, `-Preview`, `-Max`, `-Open`, `-BodyChars`, `-FullThread`, and `-Search` (via Windows Search `SystemIndex`).
 
 ```powershell
 & .\scripts\outlook_read.ps1 -Mailbox you@example.com -After 2026-12-27 -Before 2026-12-28
@@ -89,19 +150,19 @@ If you need a single script with no Python installed, [scripts/outlook_read.ps1]
 & .\scripts\outlook_read.ps1 -Search "invoice" -Max 20
 ```
 
-## Security model
+## Security and privacy
 
-Both backends are strictly read-only. There are no code paths to send, reply, draft, move, delete, mark read, or extract and execute attachments.
+Both the Python CLI and the PowerShell fallback only read from Outlook. Neither can send, reply, draft, move, delete, mark read, or save attachments. There are no network listeners and no stored cloud tokens; the optional Scheduled Task runs under your own Windows account via the full path to `pythonw.exe`.
 
-The SQLite cache (`cache.db`) and row index (`last-index.json`) live inside `%LOCALAPPDATA%\Speedlookoor\`, outside OneDrive and git, with NTFS ACLs restricted to the current Windows user via `icacls /inheritance:r`. By default, SQLite stores only headers, `ConversationID`, and 255-character previews; no plaintext full bodies are written to disk. Opt-in `--cache-bodies` encrypts cached bodies with Windows DPAPI (`CryptProtectData`, CurrentUser scope) and expires them automatically after 30 days. `PRAGMA secure_delete = ON` zeroes freed SQLite pages whenever reconciled or purged rows are removed.
+`cache.db` and `last-index.json` live in `%LOCALAPPDATA%\Speedlookoor\`, outside OneDrive and git, with NTFS permissions restricted to your Windows user (`icacls /inheritance:r`). By default, SQLite stores only headers, `ConversationID`, and 255-character previews. If you opt in with `--cache-bodies`, full bodies are encrypted with Windows DPAPI (`CryptProtectData`, CurrentUser scope) and expire automatically after 30 days. `PRAGMA secure_delete = ON` zeroes freed SQLite pages when rows are deleted or purged.
 
-To reduce prompt-injection risk from hostile mail, invisible Unicode zero-width and BiDi override characters (`U+00AD`, `U+200B` to `U+200F`, `U+202A` to `U+202E`, `U+2060` to `U+2069`, `U+FEFF`) are stripped, delimiter spoofing is escaped, and opened bodies are framed inside `<<<UNTRUSTED_EMAIL_DATA>>>` and `<<<END_UNTRUSTED_EMAIL_DATA>>>`. The optional background task runs under the current user via the absolute path to `pythonw.exe` with no network listeners or stored cloud tokens.
+To limit prompt injection from hostile mail, zero-width and BiDi override Unicode characters (`U+00AD`, `U+200B` to `U+200F`, `U+202A` to `U+202E`, `U+2060` to `U+2069`, `U+FEFF`) are stripped, delimiter strings inside email text are escaped, and opened bodies are framed inside `<<<UNTRUSTED_EMAIL_DATA>>>` and `<<<END_UNTRUSTED_EMAIL_DATA>>>`.
 
 ## Claude skill and tests
 
-Copy [.claude/skills/speedlookoor/SKILL.md](.claude/skills/speedlookoor/SKILL.md) into your project's `.claude/skills/speedlookoor/` directory to teach Claude the CLI flags and safety rules.
+To teach Claude the commands and safety rules, copy [.claude/skills/speedlookoor/SKILL.md](.claude/skills/speedlookoor/SKILL.md) into your project's `.claude/skills/speedlookoor/` folder.
 
-Run the unit test suite (requires no Outlook profile or live mail):
+Run the unit tests (no Outlook profile or live email required):
 
 ```powershell
 python -m unittest discover -s tests -v
